@@ -1,5 +1,12 @@
 from datetime import datetime
 from core.tts import speak
+from tools.browser.intents import parse_browser_command
+from tools.browser.manager import BrowserManager
+
+_browser = BrowserManager()
+
+def close_browser():
+    _browser.close()
 
 
 def handle_command(command: str) -> bool:
@@ -9,7 +16,11 @@ def handle_command(command: str) -> bool:
 
     command = command.lower().strip()
 
-    if command in ("hello", "hi", "hey"):
+    intent = parse_browser_command(command)
+    if intent:
+        speak(_browser.execute(intent).message)
+
+    elif command in ("hello", "hi", "hey"):
         speak("Hello sir. How can I help you?")
 
     elif "good morning" in command:

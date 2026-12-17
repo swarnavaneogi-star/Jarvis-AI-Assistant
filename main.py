@@ -1,26 +1,45 @@
-from core.speech import take_command
 from core.tts import speak
-from core.wake_word import is_wake_word_detected
-from core.brain import handle_command
 
 
 def main() -> None:
     speak("Initialising JARVIS...")
+    print("Loading voice components. Please wait...", flush=True)
 
-    while True:
-        if not is_wake_word_detected():
-            continue
+    from core.brain import close_browser, handle_command
 
-        speak("Yes sir")
+    try:
+        from core.speech import prepare_speech, take_command
+        from core.wake_word import is_wake_word_detected
 
-        command = take_command()
+        prepare_speech()
 
-        if not command:
-            speak("Sorry sir, I couldn't understand you.")
-            continue
+        speak("Ready, sir.")
+        print(
+            "Say 'Hey Jarvis', then wait for "
+            "'Listening... speak now.'",
+            flush=True,
+        )
 
-        if not handle_command(command):
-            break
+        while True:
+            if not is_wake_word_detected():
+                continue
+
+            speak("Yes sir")
+
+            command = take_command()
+
+            if not command:
+                speak("Sorry sir, I couldn't understand you.")
+                continue
+
+            if not handle_command(command):
+                break
+
+    except KeyboardInterrupt:
+        print("\nStopping JARVIS...", flush=True)
+
+    finally:
+        close_browser()
 
 
 if __name__ == "__main__":
