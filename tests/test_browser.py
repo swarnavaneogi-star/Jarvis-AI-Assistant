@@ -29,9 +29,18 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(manager.execute(Intent('new_tab')).verified)
         self.assertTrue(manager.execute(Intent('close_tab')).verified)
         self.assertFalse(manager.execute(Intent('close_tab')).success)
+    def test_leading_request_words(self):
+        self.assertEqual(parse_browser_command('Now open YouTube.'), Intent('open_youtube'))
+        self.assertEqual(parse_browser_command('Could you please open Google?'), Intent('open_google'))
+        self.assertEqual(parse_browser_command('Please, now open YouTube and play Tose Naina by Arijit Singh.'), Intent('youtube_play', 'tose naina by arijit singh'))
+    def test_query_words_are_not_removed(self):
+        self.assertEqual(parse_browser_command('play now and then on youtube'), Intent('youtube_play', 'now and then'))
+        self.assertIsNone(parse_browser_command("don't open youtube"))
+        self.assertIsNone(parse_browser_command('open youtube and'))
     def test_no_browser(self):
         self.assertFalse(BrowserManager().execute(Intent('back')).success)
     def test_bad_browser(self):
         self.assertFalse(BrowserManager('bad').execute(Intent('open_google')).success)
 
 if __name__ == '__main__': unittest.main()
+

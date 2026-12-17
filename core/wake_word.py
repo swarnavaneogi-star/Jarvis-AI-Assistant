@@ -12,8 +12,14 @@ class WakeWordDetector:
 
         self.audio = pyaudio.PyAudio()
         self.stream = None
+        self.closed = False
 
     def wait_for_wake_word(self) -> bool:
+        if self.closed:
+            raise RuntimeError("The wake-word detector has been closed.")
+
+        # Each stream is a new listening session; discard previous model history.
+        self.model.reset()
         self.stream = self.audio.open(
             format=pyaudio.paInt16,
             channels=1,
@@ -23,6 +29,11 @@ class WakeWordDetector:
         )
 
         try:
+            print(
+                "[WAKE LISTENING] Say 'Hey Jarvis' once, "
+                "then wait for 'Listening... speak now.'",
+                flush=True,
+            )
             while True:
                 audio_data = self.stream.read(
                     1280,
@@ -37,7 +48,7 @@ class WakeWordDetector:
                 prediction = self.model.predict(audio_array)
                 score = prediction["hey_jarvis"]
 
-                print(f"Wake score: {score:.2f}", end="\r")
+                print(f"Wake score: {score:.2f}", end="\r", flush=True)
 
                 if score >= 0.7:
                     print(f"\nWAKE WORD DETECTED | score: {score:.2f}")
@@ -45,16 +56,27 @@ class WakeWordDetector:
                     return True
 
         finally:
-            self.stream.stop_stream()
-            self.stream.close()
-            self.stream = None
+            stream, self.stream = self.stream, None
+            if stream is not None:
+                try:
+                    stream.stop_stream()
+                finally:
+                    stream.close()
 
     def close(self):
-        if self.stream is not None:
-            self.stream.stop_stream()
-            self.stream.close()
+        if self.closed:
+            return
+        self.closed = True
+        stream, self.stream = self.stream, None
 
-        self.audio.terminate()
+        try:
+            if stream is not None:
+                try:
+                    stream.stop_stream()
+                finally:
+                    stream.close()
+        finally:
+            self.audio.terminate()
 
 
 _wake_word = WakeWordDetector()
@@ -62,3 +84,7 @@ _wake_word = WakeWordDetector()
 
 def is_wake_word_detected() -> bool:
     return _wake_word.wait_for_wake_word()
+
+
+def close_wake_word() -> None:
+    _wake_word.close()

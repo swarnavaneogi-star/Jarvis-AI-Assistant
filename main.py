@@ -7,9 +7,12 @@ def main() -> None:
 
     from core.brain import close_browser, handle_command
 
+    wake_cleanup = None
     try:
         from core.speech import prepare_speech, take_command
-        from core.wake_word import is_wake_word_detected
+        from core.wake_word import close_wake_word, is_wake_word_detected
+
+        wake_cleanup = close_wake_word
 
         prepare_speech()
 
@@ -24,6 +27,7 @@ def main() -> None:
             if not is_wake_word_detected():
                 continue
 
+            print("[BUSY] Acknowledging wake word.", flush=True)
             speak("Yes sir")
 
             command = take_command()
@@ -32,6 +36,10 @@ def main() -> None:
                 speak("Sorry sir, I couldn't understand you.")
                 continue
 
+            print(
+                "[BUSY] Handling command; wake-word listening is paused.",
+                flush=True,
+            )
             if not handle_command(command):
                 break
 
@@ -39,7 +47,11 @@ def main() -> None:
         print("\nStopping JARVIS...", flush=True)
 
     finally:
-        close_browser()
+        try:
+            if wake_cleanup is not None:
+                wake_cleanup()
+        finally:
+            close_browser()
 
 
 if __name__ == "__main__":

@@ -10,6 +10,10 @@ class Intent:
 
 def parse_browser_command(command: str) -> Intent | None:
     text = re.sub(r"\s+", " ", command.lower().strip()).strip(" .?!")
+    # Strip only leading request wrappers, never words inside a song/search query.
+    prefix = r"^(?:please|now|could you|can you|would you)\b[\s,]+"
+    while re.match(prefix, text):
+        text = re.sub(prefix, "", text, count=1)
     patterns = (
         (r"(?:open (?:youtube|you tube) and )?play (.+?) (?:on|in) (?:youtube|you tube)", "youtube_play"),
         (r"open (?:youtube|you tube) and play (.+)", "youtube_play"),
@@ -31,3 +35,4 @@ def parse_browser_command(command: str) -> Intent | None:
     }
     action = commands.get(text)
     return Intent(action) if action else None
+

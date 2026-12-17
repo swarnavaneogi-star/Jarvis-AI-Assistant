@@ -54,7 +54,12 @@ class SpeechRecognizer:
         self.recognizer = sr.Recognizer()
         self.recognizer.energy_threshold = 300
         self.recognizer.dynamic_energy_threshold = True
-        self.recognizer.pause_threshold = 1.0
+        # Allow a natural pause between opening a site and naming a song.
+        # This adds end-of-command latency, but avoids ending at a one-second pause.
+        pause_seconds = float(os.environ.get("JARVIS_COMMAND_PAUSE", "2.0"))
+        if not 0.5 <= pause_seconds <= 5.0:
+            raise ValueError("JARVIS_COMMAND_PAUSE must be between 0.5 and 5 seconds.")
+        self.recognizer.pause_threshold = pause_seconds
         self.recognizer.phrase_threshold = 0.3
         self.recognizer.non_speaking_duration = 0.5
 
@@ -129,6 +134,11 @@ class SpeechRecognizer:
                     f"{self.recognizer.energy_threshold:.0f}",
                     flush=True,
                 )
+                print(
+                    "Finish your whole command; recording ends after "
+                    f"{self.recognizer.pause_threshold:.1f}s of silence.",
+                    flush=True,
+                )
 
                 started = perf_counter()
 
@@ -176,7 +186,11 @@ class SpeechRecognizer:
                 temp_audio_path = temp_file.name
                 temp_file.write(wav_data)
 
-            print("Processing with Whisper...", flush=True)
+            print(
+                "[BUSY] Processing with Whisper; "
+                "wake-word listening is paused.",
+                flush=True,
+            )
             started = perf_counter()
 
             segments, info = self.model.transcribe(
