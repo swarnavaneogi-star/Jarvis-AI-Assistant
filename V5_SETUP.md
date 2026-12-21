@@ -65,7 +65,7 @@ Wait for **Ready** and **[WAKE LISTENING]**. Say **Hey Jarvis** once. After **Li
 
 Command capture now uses 16 kHz, 30 ms speech-detection frames instead of the microphone energy threshold to decide when to finish. It ends after 1.5 seconds without detected speech, with a 5-second wait for speech onset. A command that reaches the 20-second hard limit is rejected instead of executing an incomplete request. Background speech/music can still confuse VAD; Jarvis temporarily pauses its current YouTube video while recording, then restores playback after ordinary requests. An explicit pause, stop or new-playback request overrides restoration.
 
-The existing Whisper `tiny` CUDA model is retained. A silent startup warm-up moves initial inference work before **Ready**; it is not a guarantee of any particular runtime. For a larger recognition model, set `$env:JARVIS_STT_MODEL = "base"` before launch. That may improve recognition but needs a one-time model download and can increase loading/transcription time. English transcription still may mishear Hindi song titles, names and background audio.
+Whisper `base` on CUDA is the default. A silent startup warm-up moves initial inference work before **Ready**; it is not a guarantee of any particular runtime. An uncached model needs a one-time download; model choice can affect GPU memory use and loading/transcription time. English transcription still may mishear song titles, names and background audio. To use the previous model, set `$env:JARVIS_STT_MODEL = "tiny"` before launch. This override lasts for that terminal session.
 
 To allow a different intra-command pause: `$env:JARVIS_COMMAND_PAUSE = "2.0"` (0.5–5 seconds). Increasing it trades a longer end-of-command wait for more tolerance of thinking pauses.
 

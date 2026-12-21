@@ -25,7 +25,7 @@ class SpeechRecognizer:
     def __init__(self):
         self.pause_seconds=float(os.getenv("JARVIS_COMMAND_PAUSE","1.5"))
         if not 0.5<=self.pause_seconds<=5: raise ValueError("JARVIS_COMMAND_PAUSE must be between 0.5 and 5 seconds.")
-        self.model_name=os.getenv("JARVIS_STT_MODEL","tiny")
+        self.model_name=os.getenv("JARVIS_STT_MODEL","base")
         self.calibrated=False
         self.warmed=False
         self.microphone=None
