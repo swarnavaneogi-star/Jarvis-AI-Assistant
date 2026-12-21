@@ -23,7 +23,7 @@ def parse_browser_command(command: str) -> Intent | None:
         "close browser":"close_browser", "scroll down":"scroll_down", "scroll up":"scroll_up",
         "pause":"pause", "pause it":"pause", "pause video":"pause", "pause the video":"pause", "pause music":"pause",
         "resume":"resume", "resume it":"resume", "resume the video":"resume", "continue playing":"resume",
-        "stop":"stop", "stop music":"stop", "stop the video":"stop",
+        "stop":"stop", "stop it":"stop", "stop playback":"stop", "stop music":"stop", "stop the video":"stop",
         "mute":"mute", "mute it":"mute", "mute youtube":"mute", "unmute":"unmute", "unmute it":"unmute",
         "increase volume":"volume_up", "volume up":"volume_up", "decrease volume":"volume_down", "volume down":"volume_down",
         "next video":"next_video", "next song":"next_video", "previous video":"previous_video", "previous song":"previous_video",
@@ -31,6 +31,8 @@ def parse_browser_command(command: str) -> Intent | None:
     }
     if text in commands:
         return Intent(commands[text])
+    if text in {"open youtube and play", "open you tube and play", "play on youtube", "play on you tube"}:
+        return Intent("missing_media_query")
     match = re.fullmatch(r"(?:open|go to|launch) (youtube|you tube|google|instagram|github|gmail)(?: for me)?", text)
     if match:
         site = match.group(1).replace(" ", "")

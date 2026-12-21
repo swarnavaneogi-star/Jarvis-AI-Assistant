@@ -1,4 +1,5 @@
 import io
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -72,6 +73,29 @@ class CommandTests(unittest.TestCase):
         browser=BrowserManager(mode='personal',bridge=transport)
         self.assertTrue(browser.execute(Intent('youtube_play','tose naina by arijit singh')).verified)
         transport.request.assert_called_with('select_result',index=2,video_id='abcdefghijk',expected_query='tose naina by arijit singh')
+
+
+    def test_stop_it_is_a_player_command(self):
+        self.assertEqual(parse_browser_command('Stop it.'), Intent('stop'))
+        transport=MagicMock()
+        transport.request.return_value={'success':True,'verified':True,'message':'Stopped'}
+        browser=BrowserManager(mode='personal',bridge=transport)
+        self.assertTrue(browser.execute(parse_browser_command('stop it')).success)
+        transport.request.assert_called_once_with('stop')
+
+    def test_missing_title_prompts_without_opening_or_playing(self):
+        self.assertEqual(parse_browser_command('Open YouTube and play.'), Intent('missing_media_query'))
+        tts=type(sys)('core.tts')
+        tts.speak=MagicMock()
+        path=Path(__file__).resolve().parents[1]/'core/brain.py'
+        spec=importlib.util.spec_from_file_location('candidate_brain',path)
+        module=importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules,{'core.tts':tts}):
+            spec.loader.exec_module(module)
+        module._browser=MagicMock()
+        self.assertTrue(module.handle_command('open youtube and play.'))
+        module._browser.execute.assert_not_called()
+        tts.speak.assert_called_once_with('Please repeat the command with the song title and artist, sir.')
 
 
 class ProtocolTests(unittest.TestCase):

@@ -32,7 +32,10 @@ def handle_command(command: str) -> bool:
     command = command.lower().strip().strip(" .?!,")
 
     intent = parse_browser_command(command)
-    if intent:
+    if intent and intent.action == "missing_media_query":
+        speak("Please repeat the command with the song title and artist, sir.")
+
+    elif intent:
         speak(_browser.execute(intent).message)
 
     elif command in ("hello", "hi", "hey"):
