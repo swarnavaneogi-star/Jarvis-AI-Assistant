@@ -56,16 +56,28 @@ Jarvis never silently falls back to another browser when personal mode is discon
 
 ## Voice behaviour
 
+Choose the microphone once before testing from your normal sitting position:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/setup_microphone.py
+```
+
+The setup lists input numbers and their Windows audio interfaces. Choose the same microphone used in Chrome/ChatGPT; press Enter if the shown default is correct. Stay quiet during its 2-second room sample, then say the requested wake phrase and command at a normal volume during its 8-second recording. It prints the microphone levels and maximum wake score, saves `.jarvis-debug/microphone_check.wav`, and leaves `last_command.wav` untouched. This checks microphone input and wake detection without loading Whisper or executing browser actions. Digital levels alone do not prove that words are intelligible.
+
+The choice is saved locally in `.jarvis-voice.json` and excluded from Git. Both wake detection and command capture use the same device throughout each run. Setup is not needed on every launch. Saved devices are matched by name and audio interface because input numbers can change; a missing or ambiguous saved input produces an error instead of silently selecting another microphone. Repeat setup after changing microphones. To list inputs without recording, use `scripts/setup_microphone.py --list`. `JARVIS_MIC_DEVICE` can override the saved selection for a terminal session.
+
 ```powershell
 $env:JARVIS_DEBUG_AUDIO = "1"  # optional, for this diagnostic session
 .\.venv\Scripts\python.exe main.py
 ```
 
-Wait for **Ready** and **[WAKE LISTENING]**. Say **Hey Jarvis** once. After **Listening... speak now.**, speak the complete command. Wake detection remains at 0.7; per-frame scores are hidden unless `$env:JARVIS_WAKE_DEBUG = "1"` is set.
+Wait for **Ready** and **[WAKE LISTENING]**. Say **Hey Jarvis** once. After **Listening... speak now.**, speak the complete command. The wake threshold now defaults to **0.5**, openWakeWord's documented starting point, instead of the previous 0.7. This accepts weaker model scores but can cause more accidental activations; it does not amplify the microphone or guarantee detection at a given distance. To restore the previous threshold, use `$env:JARVIS_WAKE_THRESHOLD = "0.7"` before launch. See the [openWakeWord threshold guidance](https://github.com/dscripka/openWakeWord#threshold-scores-for-activation).
+
+While waiting, Jarvis prints the maximum wake score and raw microphone peak about once per second so a quiet input is distinguishable from a stopped program. `$env:JARVIS_WAKE_DEBUG = "1"` enables per-frame reports. Command recordings also report RMS, peak and clipping levels. These measurements do not add gain or change the audio sent to the models.
 
 Command capture now uses 16 kHz, 30 ms speech-detection frames instead of the microphone energy threshold to decide when to finish. It ends after 1.5 seconds without detected speech, with a 5-second wait for speech onset. A command that reaches the 20-second hard limit is rejected instead of executing an incomplete request. Background speech/music can still confuse VAD; Jarvis temporarily pauses its current YouTube video while recording, then restores playback after ordinary requests. An explicit pause, stop or new-playback request overrides restoration.
 
-Whisper `base` on CUDA is the default. A silent startup warm-up moves initial inference work before **Ready**; it is not a guarantee of any particular runtime. An uncached model needs a one-time download; model choice can affect GPU memory use and loading/transcription time. English transcription still may mishear song titles, names and background audio. To use the previous model, set `$env:JARVIS_STT_MODEL = "tiny"` before launch. This override lasts for that terminal session.
+Whisper `base` on CUDA is the default. Confirm **Loading Whisper base on CUDA...** at startup. A `JARVIS_STT_MODEL` environment override takes precedence and is now printed explicitly; if it still selects `tiny`, use `$env:JARVIS_STT_MODEL = "base"` or remove the override. A silent startup warm-up moves initial inference work before **Ready**; it is not a guarantee of any particular runtime. An uncached model needs a one-time download; model choice can affect GPU memory use and loading/transcription time. English transcription still may mishear song titles, names and background audio.
 
 To allow a different intra-command pause: `$env:JARVIS_COMMAND_PAUSE = "2.0"` (0.5–5 seconds). Increasing it trades a longer end-of-command wait for more tolerance of thinking pauses.
 

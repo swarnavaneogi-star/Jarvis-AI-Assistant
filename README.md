@@ -7,6 +7,7 @@ V1–V4 established voice capture, speech output, wake detection and basic comma
 The V5 branch includes:
 
 - Speech-based command ending, a startup GPU warm-up, capture/transcription timing and optional local debug recordings.
+- Whisper base by default, one saved microphone for wake detection and commands, visible input levels and a seated-distance microphone check.
 - Structured browser/media intents: sites, searches, tabs, navigation, scrolling, YouTube playback, numbered results, pause/resume, volume and seeking.
 - A title/artist relevance gate and playback/ad verification rather than selecting any first result.
 - A Chrome extension/native messaging bridge for using the user's existing signed-in Chrome profile.

@@ -2,6 +2,7 @@
 from array import array
 import importlib.util
 import io
+import os
 from pathlib import Path
 import sys
 import types
@@ -10,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import speech_recognition as sr
 from core.audio_capture import capture_command
+from core.audio_input import InputDevice
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -38,6 +40,17 @@ class SequenceVAD:
 
 
 class CaptureTests(unittest.TestCase):
+    def test_model_default_and_terminal_override_are_reported(self):
+        module=load_module('candidate_speech_model',ROOT/'core/speech.py')
+        whisper=types.ModuleType('faster_whisper');whisper.WhisperModel=MagicMock()
+        vad=types.ModuleType('webrtcvad');vad.Vad=MagicMock()
+        with patch.dict(sys.modules,{'faster_whisper':whisper,'webrtcvad':vad}),patch.dict(os.environ,{},clear=True),patch.object(module,'_configure_cuda_dlls'),patch('builtins.print') as output:
+            module.SpeechRecognizer()
+            whisper.WhisperModel.assert_called_with('base',device='cuda',compute_type='float16')
+            with patch.dict(os.environ,{'JARVIS_STT_MODEL':'tiny'}): module.SpeechRecognizer()
+            whisper.WhisperModel.assert_called_with('tiny',device='cuda',compute_type='float16')
+            output.assert_any_call('Speech model override: JARVIS_STT_MODEL=tiny (default: base).',flush=True)
+
     def test_long_command_keeps_both_parts_across_thinking_pause(self):
         flags=[False]*8+[True]*20+[False]*43+[True]*25+[False]*70
         frames=b''.join(bytes([i%255])*960 for i in range(len(flags)))
@@ -74,9 +87,9 @@ class CaptureTests(unittest.TestCase):
         module=load_module('candidate_speech',ROOT/'core/speech.py')
         obj=object.__new__(module.SpeechRecognizer);obj.calibrated=False
         mic=MagicMock();mic.__enter__.return_value.stream.read.return_value=bytes(960)
-        with patch.object(module.sr,'Microphone',return_value=mic) as factory,patch('builtins.print'):
+        with patch.object(module,'get_input_device',return_value=InputDevice(7,'Array','MME')),patch.object(module.sr,'Microphone',return_value=mic) as factory,patch('builtins.print'):
             obj.calibrate();obj.calibrate()
-        factory.assert_called_once_with(sample_rate=16000,chunk_size=480)
+        factory.assert_called_once_with(device_index=7,sample_rate=16000,chunk_size=480)
 
     def test_incomplete_command_is_not_transcribed(self):
         module=load_module('candidate_speech',ROOT/'core/speech.py')
@@ -117,19 +130,37 @@ class VoiceLoopTests(unittest.TestCase):
 
 
 class WakeLifecycleTests(unittest.TestCase):
-    def test_resets_session_and_releases_audio_without_lowering_threshold(self):
+    def check_threshold(self,threshold,scores):
         audio_module=types.ModuleType('pyaudio');audio_module.paInt16=8
         audio=MagicMock();audio.open.return_value.read.return_value=bytes(2560)
         audio_module.PyAudio=MagicMock(return_value=audio)
         model_module=types.ModuleType('openwakeword.model');model=MagicMock()
-        model.predict.side_effect=[{'hey_jarvis':0.65},{'hey_jarvis':0.8}]
+        model.predict.side_effect=[{'hey_jarvis':score} for score in scores]
         model_module.Model=MagicMock(return_value=model)
-        with patch.dict(sys.modules,{'pyaudio':audio_module,'openwakeword.model':model_module}),patch('builtins.print'):
+        with patch('core.audio_input.get_input_device',return_value=InputDevice(7,'Array','MME')),patch('core.audio_input.wake_threshold',return_value=threshold),patch.dict(sys.modules,{'pyaudio':audio_module,'openwakeword.model':model_module}),patch('builtins.print'):
             wake=load_module('candidate_wake',ROOT/'core/wake_word.py')
             self.assertTrue(wake.is_wake_word_detected())
-            self.assertEqual(audio.open.return_value.read.call_count,2)
+            self.assertEqual(audio.open.return_value.read.call_count,len(scores))
+            self.assertEqual(audio.open.call_args.kwargs['input_device_index'],7)
             wake.close_wake_word();wake.close_wake_word()
             audio.terminate.assert_called_once()
+
+    def test_default_threshold_accepts_a_half_score_and_releases_audio(self):
+        self.check_threshold(0.5,[0.49,0.5])
+
+    def test_higher_configured_threshold_is_respected(self):
+        self.check_threshold(0.7,[0.65,0.8])
+
+    def test_broken_wake_stream_is_closed_instead_of_spinning(self):
+        audio_module=types.ModuleType('pyaudio');audio_module.paInt16=8
+        audio=MagicMock();audio.open.return_value.read.return_value=bytes(100)
+        audio_module.PyAudio=MagicMock(return_value=audio)
+        model_module=types.ModuleType('openwakeword.model');model_module.Model=MagicMock()
+        with patch('core.audio_input.get_input_device',return_value=InputDevice(7,'Array','MME')),patch.dict(sys.modules,{'pyaudio':audio_module,'openwakeword.model':model_module}),patch('builtins.print'):
+            wake=load_module('candidate_wake_eof',ROOT/'core/wake_word.py')
+            with self.assertRaises(OSError): wake.is_wake_word_detected()
+            audio.open.return_value.close.assert_called_once()
+            wake.close_wake_word()
 
 
 if __name__=='__main__': unittest.main()

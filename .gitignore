@@ -20,3 +20,7 @@ __pycache__/
 # OS generated files
 .DS_Store
 Thumbs.db
+
+# Local microphone choice (device names can differ between computers)
+.jarvis-voice.json
+.jarvis-voice-*.tmp

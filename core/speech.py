@@ -7,6 +7,7 @@ from time import perf_counter
 
 import speech_recognition as sr
 from core.audio_capture import capture_command
+from core.audio_input import get_input_device, pcm_levels
 
 _dll_handles=[]
 
@@ -26,6 +27,8 @@ class SpeechRecognizer:
         self.pause_seconds=float(os.getenv("JARVIS_COMMAND_PAUSE","1.5"))
         if not 0.5<=self.pause_seconds<=5: raise ValueError("JARVIS_COMMAND_PAUSE must be between 0.5 and 5 seconds.")
         self.model_name=os.getenv("JARVIS_STT_MODEL","base")
+        if "JARVIS_STT_MODEL" in os.environ:
+            print(f"Speech model override: JARVIS_STT_MODEL={self.model_name} (default: base).",flush=True)
         self.calibrated=False
         self.warmed=False
         self.microphone=None
@@ -56,7 +59,8 @@ class SpeechRecognizer:
         # Retained as the prepare_speech interface; VAD no longer uses an energy threshold.
         if self.calibrated: return
         print("Checking the microphone for speech-based capture...",flush=True)
-        self.microphone=sr.Microphone(sample_rate=16000,chunk_size=480)
+        device=get_input_device()
+        self.microphone=sr.Microphone(device_index=device.index,sample_rate=16000,chunk_size=480)
         with self.microphone as source:
             if len(source.stream.read(480))!=960: raise OSError("The microphone returned an incomplete audio frame.")
         self.calibrated=True
@@ -91,6 +95,8 @@ class SpeechRecognizer:
         audio=sr.AudioData(captured.pcm,16000,2)
         wav_data=audio.get_wav_data()
         self._save_debug_audio(wav_data)
+        levels=pcm_levels(captured.pcm)
+        print(f"Command audio: RMS {levels['rms_dbfs']:.1f} dBFS; peak {levels['peak_dbfs']:.1f} dBFS; clipped {levels['clipped_percent']:.2f}%.",flush=True)
         print(f"Capture wait + recording: {elapsed:.2f}s; audio: {captured.seconds:.2f}s.",flush=True)
         if captured.hit_limit:
             print("Command reached the 20-second recording limit; partial command will not execute. Try again with a shorter request.",flush=True)
