@@ -1,3 +1,4 @@
+"""Local GPU transcription with speech-based command ending and startup warm-up."""
 import os
 import sys
 import tempfile
@@ -5,268 +6,131 @@ from pathlib import Path
 from time import perf_counter
 
 import speech_recognition as sr
+from core.audio_capture import capture_command
+
+_dll_handles=[]
 
 
-_dll_handles = []
-
-
-def _configure_cuda_dlls() -> None:
-    if os.name != "nt":
-        return
-
-    site_packages = Path(sys.prefix) / "Lib" / "site-packages"
-
-    for package in ("cublas", "cudnn", "cuda_nvrtc"):
-        dll_dir = site_packages / "nvidia" / package / "bin"
-
-        if dll_dir.exists():
-            _dll_handles.append(
-                os.add_dll_directory(str(dll_dir))
-            )
-            os.environ["PATH"] = (
-                str(dll_dir)
-                + os.pathsep
-                + os.environ.get("PATH", "")
-            )
+def _configure_cuda_dlls():
+    if os.name!="nt": return
+    packages=Path(sys.prefix)/"Lib"/"site-packages"
+    for name in ("cublas","cudnn","cuda_nvrtc"):
+        directory=packages/"nvidia"/name/"bin"
+        if directory.exists():
+            _dll_handles.append(os.add_dll_directory(str(directory)))
+            os.environ["PATH"]=str(directory)+os.pathsep+os.environ.get("PATH","")
 
 
 class SpeechRecognizer:
     def __init__(self):
-        started = perf_counter()
-        print("Loading Whisper tiny on CUDA...", flush=True)
-
+        self.pause_seconds=float(os.getenv("JARVIS_COMMAND_PAUSE","1.5"))
+        if not 0.5<=self.pause_seconds<=5: raise ValueError("JARVIS_COMMAND_PAUSE must be between 0.5 and 5 seconds.")
+        self.model_name=os.getenv("JARVIS_STT_MODEL","tiny")
+        self.calibrated=False
+        self.warmed=False
+        self.microphone=None
         _configure_cuda_dlls()
-
         from faster_whisper import WhisperModel
-
-        self.model = WhisperModel(
-            "tiny",
-            device="cuda",
-            compute_type="float16",
-        )
-
-        print(
-            f"Whisper model loaded in "
-            f"{perf_counter() - started:.2f}s.",
-            flush=True,
-        )
-
-        self.recognizer = sr.Recognizer()
-        self.recognizer.energy_threshold = 300
-        self.recognizer.dynamic_energy_threshold = True
-        # Allow a natural pause between opening a site and naming a song.
-        # This adds end-of-command latency, but avoids ending at a one-second pause.
-        pause_seconds = float(os.environ.get("JARVIS_COMMAND_PAUSE", "2.0"))
-        if not 0.5 <= pause_seconds <= 5.0:
-            raise ValueError("JARVIS_COMMAND_PAUSE must be between 0.5 and 5 seconds.")
-        self.recognizer.pause_threshold = pause_seconds
-        self.recognizer.phrase_threshold = 0.3
-        self.recognizer.non_speaking_duration = 0.5
-
-        self.calibrated = False
-
-    def calibrate(self) -> None:
-        if self.calibrated:
-            return
-
-        print(
-            "Calibrating microphone: "
-            "please stay quiet for one second.",
-            flush=True,
-        )
-
-        with sr.Microphone() as source:
-            self.recognizer.adjust_for_ambient_noise(
-                source,
-                duration=1.0,
-            )
-
-        self.calibrated = True
-
-        print(
-            "Microphone calibrated. Energy threshold: "
-            f"{self.recognizer.energy_threshold:.0f}",
-            flush=True,
-        )
-
-    def _save_debug_audio(self, wav_data: bytes) -> None:
-        if os.environ.get("JARVIS_DEBUG_AUDIO") != "1":
-            return
-
-        debug_dir = (
-            Path(__file__).resolve().parents[1]
-            / ".jarvis-debug"
-        )
-
         try:
-            debug_dir.mkdir(exist_ok=True)
+            import webrtcvad
+        except ImportError as exc:
+            raise RuntimeError("Install the new voice dependency using: .\\.venv\\Scripts\\python.exe -m pip install -r requirements-v5.txt") from exc
+        self.vad_type=webrtcvad.Vad
+        started=perf_counter()
+        print(f"Loading Whisper {self.model_name} on CUDA...",flush=True)
+        self.model=WhisperModel(self.model_name,device="cuda",compute_type="float16")
+        print(f"Whisper model loaded in {perf_counter()-started:.2f}s.",flush=True)
 
-            (debug_dir / ".gitignore").write_text(
-                "*\n",
-                encoding="utf-8",
-            )
+    def warm_up(self):
+        if self.warmed: return
+        import numpy as np
+        print("Warming up speech recognition before accepting commands...",flush=True)
+        started=perf_counter()
+        segments,_=self.model.transcribe(np.zeros(16000,dtype=np.float32),language="en",task="transcribe",beam_size=5,vad_filter=False,condition_on_previous_text=False)
+        # The model does not execute decoding until its generator is consumed.
+        for _ in segments: pass
+        self.warmed=True
+        print(f"Speech warm-up finished in {perf_counter()-started:.2f}s.",flush=True)
 
-            destination = debug_dir / "last_command.wav"
-            destination.write_bytes(wav_data)
+    def calibrate(self):
+        # Retained as the prepare_speech interface; VAD no longer uses an energy threshold.
+        if self.calibrated: return
+        print("Checking the microphone for speech-based capture...",flush=True)
+        self.microphone=sr.Microphone(sample_rate=16000,chunk_size=480)
+        with self.microphone as source:
+            if len(source.stream.read(480))!=960: raise OSError("The microphone returned an incomplete audio frame.")
+        self.calibrated=True
+        print("Microphone ready. Commands will end using speech detection.",flush=True)
 
-            print(
-                "Debug recording "
-                "(overwritten each command): "
-                f"{destination}",
-                flush=True,
-            )
+    def _save_debug_audio(self,wav_data):
+        if os.getenv("JARVIS_DEBUG_AUDIO")!="1": return
+        directory=Path(__file__).resolve().parents[1]/".jarvis-debug"
+        try:
+            directory.mkdir(exist_ok=True)
+            (directory/".gitignore").write_text("*\n",encoding="utf-8")
+            path=directory/"last_command.wav"
+            path.write_bytes(wav_data)
+            print(f"Debug recording (overwritten each command): {path}",flush=True)
+        except OSError as exc: print(f"Could not save debug recording: {exc}",flush=True)
 
-        except OSError as exc:
-            print(
-                f"Could not save debug recording: {exc}",
-                flush=True,
-            )
-
-    def listen(self) -> str:
+    def listen(self):
         try:
             self.calibrate()
-
-            with sr.Microphone() as source:
-                print("Listening... speak now.", flush=True)
-
-                print(
-                    "Energy threshold: "
-                    f"{self.recognizer.energy_threshold:.0f}",
-                    flush=True,
-                )
-                print(
-                    "Finish your whole command; recording ends after "
-                    f"{self.recognizer.pause_threshold:.1f}s of silence.",
-                    flush=True,
-                )
-
-                started = perf_counter()
-
-                audio = self.recognizer.listen(
-                    source,
-                    timeout=5,
-                    phrase_time_limit=20,
-                )
-
-                capture_seconds = perf_counter() - started
-
-        except sr.WaitTimeoutError:
-            print(
-                "No speech crossed the microphone "
-                "threshold within 5 seconds.",
-                flush=True,
-            )
+            with self.microphone as source:
+                print("Listening... speak now.",flush=True)
+                print(f"Command ends after {self.pause_seconds:.1f}s without detected speech.",flush=True)
+                started=perf_counter()
+                captured=capture_command(source,self.vad_type(2),silence_seconds=self.pause_seconds)
+                elapsed=perf_counter()-started
+        except (OSError,AttributeError,ValueError) as exc:
+            print(f"Microphone error: {exc}",flush=True)
             return ""
-
-        except (OSError, AttributeError) as exc:
-            print(f"Microphone error: {exc}", flush=True)
+        if not captured.pcm:
+            print("No speech detected within the listening window.",flush=True)
             return ""
-
-        temp_audio_path = None
-
+        audio=sr.AudioData(captured.pcm,16000,2)
+        wav_data=audio.get_wav_data()
+        self._save_debug_audio(wav_data)
+        print(f"Capture wait + recording: {elapsed:.2f}s; audio: {captured.seconds:.2f}s.",flush=True)
+        if captured.hit_limit:
+            print("Command reached the 20-second recording limit; partial command will not execute. Try again with a shorter request.",flush=True)
+            return ""
+        temp_path=None
         try:
-            audio_seconds = len(audio.frame_data) / (
-                audio.sample_rate * audio.sample_width
-            )
-
-            print(
-                "Capture wait + recording: "
-                f"{capture_seconds:.2f}s; "
-                f"audio: {audio_seconds:.2f}s.",
-                flush=True,
-            )
-
-            wav_data = audio.get_wav_data()
-            self._save_debug_audio(wav_data)
-
-            with tempfile.NamedTemporaryFile(
-                suffix=".wav",
-                delete=False,
-            ) as temp_file:
-                temp_audio_path = temp_file.name
-                temp_file.write(wav_data)
-
-            print(
-                "[BUSY] Processing with Whisper; "
-                "wake-word listening is paused.",
-                flush=True,
-            )
-            started = perf_counter()
-
-            segments, info = self.model.transcribe(
-                temp_audio_path,
-                language="en",
-                task="transcribe",
-                beam_size=5,
-                vad_filter=True,
-                condition_on_previous_text=False,
-            )
-
-            # Iterating consumes the transcription generator.
-            text = " ".join(
-                segment.text.strip()
-                for segment in segments
-            ).strip().lower()
-
-            print(
-                "Whisper transcription: "
-                f"{perf_counter() - started:.2f}s.",
-                flush=True,
-            )
-
-            retained = getattr(
-                info,
-                "duration_after_vad",
-                None,
-            )
-
-            if retained is not None:
-                print(
-                    "Audio retained after VAD: "
-                    f"{retained:.2f}s.",
-                    flush=True,
-                )
-
-            print(
-                "You said:",
-                text or "[empty transcription]",
-                flush=True,
-            )
-            print("Language:", info.language, flush=True)
-
+            with tempfile.NamedTemporaryFile(suffix=".wav",delete=False) as file:
+                temp_path=file.name
+                file.write(wav_data)
+            print("[BUSY] Transcribing; wake-word listening is paused.",flush=True)
+            started=perf_counter()
+            segments,info=self.model.transcribe(temp_path,language="en",task="transcribe",beam_size=5,vad_filter=False,condition_on_previous_text=False)
+            text=" ".join(segment.text.strip() for segment in segments).strip().lower()
+            print(f"Whisper transcription: {perf_counter()-started:.2f}s.",flush=True)
+            print("You said:",text or "[empty transcription]",flush=True)
+            print("Language:",info.language,flush=True)
             return text
-
         except Exception as exc:
-            print(
-                "Speech processing error: "
-                f"{type(exc).__name__}: {exc}",
-                flush=True,
-            )
+            print(f"Speech processing error: {type(exc).__name__}: {exc}",flush=True)
             return ""
-
         finally:
-            if temp_audio_path is not None:
-                try:
-                    os.remove(temp_audio_path)
-                except OSError:
-                    pass
+            if temp_path is not None:
+                try: os.remove(temp_path)
+                except OSError: pass
 
 
-_speech: SpeechRecognizer | None = None
+_speech=None
 
 
-def _get_speech() -> SpeechRecognizer:
+def _get_speech():
     global _speech
-
-    if _speech is None:
-        _speech = SpeechRecognizer()
-
+    if _speech is None: _speech=SpeechRecognizer()
     return _speech
 
 
-def prepare_speech() -> None:
-    _get_speech().calibrate()
+def prepare_speech():
+    speech=_get_speech()
+    speech.warm_up()
+    speech.calibrate()
 
 
-def take_command() -> str:
+def take_command():
     return _get_speech().listen()

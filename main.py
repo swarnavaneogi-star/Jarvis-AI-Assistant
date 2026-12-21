@@ -5,7 +5,9 @@ def main() -> None:
     speak("Initialising JARVIS...")
     print("Loading voice components. Please wait...", flush=True)
 
-    from core.brain import close_browser, handle_command
+    from core.brain import (
+        close_browser, handle_command, prepare_voice_turn, finish_voice_turn,
+    )
 
     wake_cleanup = None
     try:
@@ -27,21 +29,20 @@ def main() -> None:
             if not is_wake_word_detected():
                 continue
 
-            print("[BUSY] Acknowledging wake word.", flush=True)
-            speak("Yes sir")
-
-            command = take_command()
-
-            if not command:
-                speak("Sorry sir, I couldn't understand you.")
-                continue
-
-            print(
-                "[BUSY] Handling command; wake-word listening is paused.",
-                flush=True,
-            )
-            if not handle_command(command):
-                break
+            print("[BUSY] Preparing to hear your command.", flush=True)
+            token = prepare_voice_turn()
+            command = ""
+            try:
+                speak("Yes sir")
+                command = take_command()
+                if not command:
+                    speak("Sorry sir, I couldn't understand you.")
+                    continue
+                print("[BUSY] Handling command; wake-word listening is paused.", flush=True)
+                if not handle_command(command):
+                    break
+            finally:
+                finish_voice_turn(command, token)
 
     except KeyboardInterrupt:
         print("\nStopping JARVIS...", flush=True)

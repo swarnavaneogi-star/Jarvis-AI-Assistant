@@ -1,3 +1,4 @@
+import os
 import numpy as np
 import pyaudio
 from openwakeword.model import Model
@@ -48,7 +49,8 @@ class WakeWordDetector:
                 prediction = self.model.predict(audio_array)
                 score = prediction["hey_jarvis"]
 
-                print(f"Wake score: {score:.2f}", end="\r", flush=True)
+                if os.getenv("JARVIS_WAKE_DEBUG") == "1":
+                    print(f"Wake score: {score:.2f}", end="\r", flush=True)
 
                 if score >= 0.7:
                     print(f"\nWAKE WORD DETECTED | score: {score:.2f}")

@@ -9,12 +9,27 @@ def close_browser():
     _browser.close()
 
 
+def prepare_voice_turn():
+    return _browser.quiet_media()
+
+
+def finish_voice_turn(command, token):
+    intent = parse_browser_command(command or "")
+    # A requested playback change overrides the temporary pause/resume cycle.
+    changed_media = intent and intent.action in {
+        "youtube_play", "select_result", "pause", "resume", "stop",
+        "next_video", "previous_video", "close_tab", "close_browser",
+    }
+    if not changed_media:
+        _browser.restore_media(token)
+
+
 def handle_command(command: str) -> bool:
     if not command:
         speak("I didn't catch that, sir.")
         return True
 
-    command = command.lower().strip()
+    command = command.lower().strip().strip(" .?!,")
 
     intent = parse_browser_command(command)
     if intent:
@@ -38,6 +53,9 @@ def handle_command(command: str) -> bool:
     elif "how are you" in command:
         speak("I am doing great, sir.")
 
+    elif "what is the date" in command or "today's date" in command or "tell me the date" in command:
+        speak(datetime.now().strftime("Today is %A, %d %B %Y, sir."))
+
     elif (
         "thank you" in command
         or "thanks" in command
@@ -56,7 +74,7 @@ def handle_command(command: str) -> bool:
     elif "who are you" in command or "what is your name" in command:
         speak("I am JARVIS, your personal AI assistant.")
 
-    elif "bye" in command or "goodbye" in command:
+    elif command in {"bye", "goodbye", "good bye", "bye bye", "exit jarvis", "stop jarvis"}:
         speak("Goodbye, sir. Standing by.")
         return False
 

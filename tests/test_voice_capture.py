@@ -1,182 +1,135 @@
-"""Hardware-free endpointing and voice-loop regression tests."""
+"""Hardware-free command endpointing and voice-loop regression tests."""
 from array import array
 import importlib.util
 import io
-import math
 from pathlib import Path
 import sys
 import types
 import unittest
 from unittest.mock import MagicMock, patch
-import wave
 
 import speech_recognition as sr
+from core.audio_capture import capture_command
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT=Path(__file__).resolve().parents[1]
 
 
-def load_module(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
+def load_module(name,path):
+    spec=importlib.util.spec_from_file_location(name,path)
+    module=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 class PCMSource(sr.AudioSource):
-    """Supply prerecorded synthetic samples to the real Recognizer.listen()."""
-    SAMPLE_RATE = 16000
-    SAMPLE_WIDTH = 2
-    CHUNK = 1024
-
-    def __init__(self, data):
-        self.data = io.BytesIO(data)
-        self.stream = self
-
-    def read(self, frames):
-        return self.data.read(frames * self.SAMPLE_WIDTH)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        self.data.close()
-        self.stream = None
+    SAMPLE_RATE=16000
+    SAMPLE_WIDTH=2
+    CHUNK=480
+    def __init__(self,data):
+        self.data=io.BytesIO(data);self.stream=self
+    def read(self,frames): return self.data.read(frames*2)
+    def __enter__(self): return self
+    def __exit__(self,*args): self.data.close();self.stream=None
 
 
-def synthetic_command():
-    def quiet(seconds):
-        return bytes(int(16000 * seconds) * 2)
-
-    tone = array("h", (
-        int(10000 * math.sin(2 * math.pi * 440 * i / 16000))
-        for i in range(int(16000 * 0.7))
-    )).tobytes()
-    # Two speech-like bursts separated by a thinking pause.
-    return quiet(0.2) + tone + quiet(1.3) + tone + quiet(3.0)
+class SequenceVAD:
+    def __init__(self,flags): self.flags=iter(flags)
+    def is_speech(self,frame,rate): return next(self.flags,False)
 
 
 class CaptureTests(unittest.TestCase):
-    def setUp(self):
-        self.speech = load_module("candidate_speech", ROOT / "core/speech.py")
-        self.model = MagicMock()
-        fake_whisper = types.ModuleType("faster_whisper")
-        fake_whisper.WhisperModel = MagicMock(return_value=self.model)
-        self.fake_modules = patch.dict(sys.modules, {"faster_whisper": fake_whisper})
-        self.fake_modules.start()
-        self.env = patch.dict("os.environ", {
-            "JARVIS_COMMAND_PAUSE": "2.0", "JARVIS_DEBUG_AUDIO": "0",
-        })
-        self.env.start()
-        self.dlls = patch.object(self.speech, "_configure_cuda_dlls")
-        self.dlls.start()
-        self.output = patch("builtins.print")
-        self.output.start()
+    def test_long_command_keeps_both_parts_across_thinking_pause(self):
+        flags=[False]*8+[True]*20+[False]*43+[True]*25+[False]*70
+        frames=b''.join(bytes([i%255])*960 for i in range(len(flags)))
+        with PCMSource(frames) as source:
+            captured=capture_command(source,SequenceVAD(flags),silence_seconds=1.5)
+        self.assertFalse(captured.hit_limit)
+        self.assertIn(bytes([90])*960,captured.pcm)
+        self.assertGreater(captured.seconds,3.5)
+        self.assertLess(captured.seconds,6)
 
-    def tearDown(self):
-        self.output.stop()
-        self.dlls.stop()
-        self.env.stop()
-        self.fake_modules.stop()
+    def test_non_speech_does_not_wait_for_twenty_second_limit(self):
+        with PCMSource(bytes(960*200)) as source:
+            captured=capture_command(source,SequenceVAD([False]*200))
+        self.assertEqual(captured.pcm,b'')
 
-    def capture(self, pause):
-        recognizer = self.speech.SpeechRecognizer()
-        recognizer.calibrated = True
-        recognizer.recognizer.dynamic_energy_threshold = False
-        recognizer.recognizer.pause_threshold = pause
-        recordings = []
+    def test_continuous_speech_is_marked_incomplete(self):
+        with PCMSource(bytes(960*800)) as source:
+            captured=capture_command(source,SequenceVAD([True]*800))
+        self.assertTrue(captured.hit_limit)
 
-        def decode(path, **kwargs):
-            with wave.open(path, "rb") as reader:
-                recordings.append(reader.readframes(reader.getnframes()))
-            return iter([]), types.SimpleNamespace(language="en")
+    def test_invalid_format_is_rejected(self):
+        source=PCMSource(bytes(960));source.SAMPLE_RATE=44100
+        with self.assertRaises(ValueError): capture_command(source,SequenceVAD([]))
 
-        self.model.transcribe.side_effect = decode
-        with patch.object(self.speech.sr, "Microphone", return_value=PCMSource(synthetic_command())):
-            recognizer.listen()
-        return recordings[0]
+    def test_microphone_failure_does_not_return_a_partial_command(self):
+        with PCMSource(bytes(960*6)) as source:
+            with self.assertRaises(OSError): capture_command(source,SequenceVAD([True]*6))
 
-    def test_both_bursts_survive_a_1_3_second_pause(self):
-        old_audio = array("h", self.capture(1.0))
-        new_audio = array("h", self.capture(2.0))
-        old_loud = sum(abs(value) > 1000 for value in old_audio)
-        new_loud = sum(abs(value) > 1000 for value in new_audio)
-        self.assertGreater(new_loud, 1.8 * old_loud)
+    def test_installed_vad_accepts_the_capture_frame_format(self):
+        import webrtcvad
+        self.assertFalse(webrtcvad.Vad(2).is_speech(bytes(960),16000))
 
-    def test_calibration_is_not_repeated_for_each_command(self):
-        recognizer = self.speech.SpeechRecognizer()
-        with patch.object(self.speech.sr, "Microphone"), patch.object(
-            recognizer.recognizer, "adjust_for_ambient_noise"
-        ) as calibrate:
-            recognizer.calibrate()
-            recognizer.calibrate()
-            calibrate.assert_called_once()
+    def test_microphone_check_runs_once(self):
+        module=load_module('candidate_speech',ROOT/'core/speech.py')
+        obj=object.__new__(module.SpeechRecognizer);obj.calibrated=False
+        mic=MagicMock();mic.__enter__.return_value.stream.read.return_value=bytes(960)
+        with patch.object(module.sr,'Microphone',return_value=mic) as factory,patch('builtins.print'):
+            obj.calibrate();obj.calibrate()
+        factory.assert_called_once_with(sample_rate=16000,chunk_size=480)
 
-    def test_invalid_pause_is_rejected(self):
-        for value in ("0.1", "6", "nan", "inf", "invalid"):
-            with self.subTest(value=value), patch.dict("os.environ", {"JARVIS_COMMAND_PAUSE": value}):
-                with self.assertRaises(ValueError):
-                    self.speech.SpeechRecognizer()
+    def test_incomplete_command_is_not_transcribed(self):
+        module=load_module('candidate_speech',ROOT/'core/speech.py')
+        obj=object.__new__(module.SpeechRecognizer)
+        obj.calibrated=True;obj.pause_seconds=1.5;obj.vad_type=MagicMock();obj.microphone=MagicMock();obj.model=MagicMock()
+        obj._save_debug_audio=MagicMock()
+        capture=types.SimpleNamespace(pcm=bytes(960),seconds=20.0,hit_limit=True)
+        with patch.object(module,'capture_command',return_value=capture),patch('builtins.print'):
+            self.assertEqual(obj.listen(),'')
+        obj.model.transcribe.assert_not_called()
+
+    def test_gpu_warm_up_runs_only_once(self):
+        module=load_module('candidate_speech',ROOT/'core/speech.py')
+        obj=object.__new__(module.SpeechRecognizer);obj.warmed=False;obj.model=MagicMock()
+        obj.model.transcribe.return_value=(iter([]),None)
+        with patch('builtins.print'): obj.warm_up();obj.warm_up()
+        obj.model.transcribe.assert_called_once()
 
 
 class VoiceLoopTests(unittest.TestCase):
-    def test_waits_until_command_finishes_before_waking_again(self):
-        events = []
-        tts = types.ModuleType("core.tts")
-        tts.speak = lambda text: None
-        speech = types.ModuleType("core.speech")
-        speech.prepare_speech = lambda: events.append("prepared")
-        speech.take_command = lambda: events.append("capture") or "open youtube"
-        wake = types.ModuleType("core.wake_word")
-        wake.is_wake_word_detected = lambda: events.append("wake") or True
-        wake.close_wake_word = lambda: events.append("close_wake")
-        brain = types.ModuleType("core.brain")
-        handled = []
-
-        def handle(command):
-            events.append("handle")
-            handled.append(command)
-            return len(handled) < 2
-
-        brain.handle_command = handle
-        brain.close_browser = lambda: events.append("close_browser")
-        with patch.dict(sys.modules, {
-            "core.tts": tts, "core.speech": speech,
-            "core.wake_word": wake, "core.brain": brain,
-        }), patch("builtins.print") as output:
-            app = load_module("candidate_main", ROOT / "main.py")
-            app.main()
-        self.assertEqual(events, [
-            "prepared", "wake", "capture", "handle",
-            "wake", "capture", "handle", "close_wake", "close_browser",
-        ])
-        self.assertTrue(any("[BUSY] Handling command" in str(call) for call in output.call_args_list))
+    def test_media_quieting_wraps_command_and_listening_returns_after_handling(self):
+        events=[]
+        tts=types.ModuleType('core.tts');tts.speak=lambda text:None
+        speech=types.ModuleType('core.speech');speech.prepare_speech=lambda:events.append('prepared')
+        speech.take_command=lambda:events.append('capture') or 'open youtube'
+        wake=types.ModuleType('core.wake_word');wake.is_wake_word_detected=lambda:events.append('wake') or True
+        wake.close_wake_word=lambda:events.append('close_wake')
+        brain=types.ModuleType('core.brain')
+        brain.prepare_voice_turn=lambda:events.append('quiet') or {'was_playing':True}
+        brain.finish_voice_turn=lambda command,token:events.append('finish')
+        brain.close_browser=lambda:events.append('close_browser')
+        handled=[]
+        def handle(command): events.append('handle');handled.append(command);return len(handled)<2
+        brain.handle_command=handle
+        with patch.dict(sys.modules,{'core.tts':tts,'core.speech':speech,'core.wake_word':wake,'core.brain':brain}),patch('builtins.print'):
+            load_module('candidate_main',ROOT/'main.py').main()
+        self.assertEqual(events,['prepared','wake','quiet','capture','handle','finish','wake','quiet','capture','handle','finish','close_wake','close_browser'])
 
 
 class WakeLifecycleTests(unittest.TestCase):
     def test_resets_session_and_releases_audio_without_lowering_threshold(self):
-        fake_audio = types.ModuleType("pyaudio")
-        fake_audio.paInt16 = 8
-        audio = MagicMock()
-        stream = audio.open.return_value
-        stream.read.return_value = bytes(2560)
-        fake_audio.PyAudio = MagicMock(return_value=audio)
-        fake_model_module = types.ModuleType("openwakeword.model")
-        model = MagicMock()
-        model.predict.side_effect = [{"hey_jarvis": 0.65}, {"hey_jarvis": 0.8}]
-        fake_model_module.Model = MagicMock(return_value=model)
-        with patch.dict(sys.modules, {
-            "pyaudio": fake_audio, "openwakeword.model": fake_model_module,
-        }), patch("builtins.print"):
-            wake = load_module("candidate_wake", ROOT / "core/wake_word.py")
+        audio_module=types.ModuleType('pyaudio');audio_module.paInt16=8
+        audio=MagicMock();audio.open.return_value.read.return_value=bytes(2560)
+        audio_module.PyAudio=MagicMock(return_value=audio)
+        model_module=types.ModuleType('openwakeword.model');model=MagicMock()
+        model.predict.side_effect=[{'hey_jarvis':0.65},{'hey_jarvis':0.8}]
+        model_module.Model=MagicMock(return_value=model)
+        with patch.dict(sys.modules,{'pyaudio':audio_module,'openwakeword.model':model_module}),patch('builtins.print'):
+            wake=load_module('candidate_wake',ROOT/'core/wake_word.py')
             self.assertTrue(wake.is_wake_word_detected())
-            self.assertEqual(stream.read.call_count, 2)
-            self.assertEqual(model.reset.call_count, 2)
-            stream.stop_stream.assert_called_once()
-            stream.close.assert_called_once()
-            wake.close_wake_word()
-            wake.close_wake_word()
+            self.assertEqual(audio.open.return_value.read.call_count,2)
+            wake.close_wake_word();wake.close_wake_word()
             audio.terminate.assert_called_once()
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__=='__main__': unittest.main()

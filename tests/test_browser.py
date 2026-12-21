@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import MagicMock, PropertyMock, patch
 from tools.browser.intents import Intent, parse_browser_command
 from tools.browser.manager import BrowserManager
 
@@ -15,6 +16,7 @@ class FakeDriver:
     def back(self): pass
     def forward(self): pass
     def refresh(self): pass
+    def execute_script(self, *args): return True
 
 class BrowserTests(unittest.TestCase):
     def test_parsing(self):
@@ -22,7 +24,7 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(parse_browser_command('search google for python'), Intent('google_search','python'))
         self.assertIsNone(parse_browser_command('good morning'))
     def test_navigation_and_tabs(self):
-        manager = BrowserManager(); manager.driver = FakeDriver()
+        manager = BrowserManager(mode='selenium'); manager.driver = FakeDriver()
         result = manager.execute(Intent('google_search', 'hello world'))
         self.assertTrue(result.success and result.verified)
         self.assertIn('hello+world', result.data['url'])
@@ -38,9 +40,20 @@ class BrowserTests(unittest.TestCase):
         self.assertIsNone(parse_browser_command("don't open youtube"))
         self.assertIsNone(parse_browser_command('open youtube and'))
     def test_no_browser(self):
-        self.assertFalse(BrowserManager().execute(Intent('back')).success)
+        self.assertFalse(BrowserManager(mode='selenium').execute(Intent('back')).success)
     def test_bad_browser(self):
-        self.assertFalse(BrowserManager('bad').execute(Intent('open_google')).success)
+        self.assertFalse(BrowserManager('bad',mode='selenium').execute(Intent('open_google')).success)
+    def test_google_consent_page_is_not_verified_as_results(self):
+        manager=BrowserManager(mode='selenium');manager.driver=FakeDriver()
+        manager.driver.execute_script=lambda *args: False
+        self.assertFalse(manager.execute(Intent('google_search','python')).verified)
+    def test_closed_active_tab_recovers_an_existing_window(self):
+        driver=MagicMock();driver.window_handles=['remaining']
+        type(driver).current_window_handle=PropertyMock(side_effect=RuntimeError('closed active tab'))
+        manager=BrowserManager(mode='selenium');manager.driver=driver
+        self.assertIs(manager.start(),driver)
+        driver.switch_to.window.assert_called_once_with('remaining')
+        driver.quit.assert_not_called()
 
 if __name__ == '__main__': unittest.main()
 

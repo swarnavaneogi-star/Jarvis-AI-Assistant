@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Jarvis Browser",
+  "version": "0.5.2",
+  "description": "Connect your local Jarvis assistant to this Chrome profile's tabs and YouTube player.",
+  "permissions": ["tabs", "scripting", "storage", "nativeMessaging"],
+  "host_permissions": ["https://www.youtube.com/*", "https://www.google.com/*", "https://www.instagram.com/*"],
+  "background": {"service_worker": "background.js", "type": "module"},
+  "action": {"default_popup": "popup.html", "default_title": "Connect Jarvis"}
+}

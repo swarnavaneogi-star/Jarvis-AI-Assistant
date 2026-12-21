@@ -1,19 +1,106 @@
-# V5 browser control — first implementation
+# V5 browser and voice update
 
-This is a development build on `v5-browser-control`. Continue in your existing `Jarvis_V1` folder and `.venv`. Speech startup now calibrates once before wake listening and reports recording/transcription timings. Test before merging into `main`.
+Continue in the original `Jarvis_V1` folder and existing Python 3.13 `.venv` on branch `v5-browser-control`.
 
-1. Activate your existing Python 3.13 virtual environment in VS Code.
-2. Install only the new dependency: `python -m pip install -r requirements-v5.txt`
-3. Run offline tests: `python -m unittest discover -s tests -v`
-4. Run `.\.venv\Scripts\python.exe main.py` in PowerShell. Wait for `[WAKE LISTENING]`, say the wake word once, then wait for `Listening... speak now.` before speaking the entire command. Try `open google`, `search google for Python`, `now open youtube`, or `open YouTube and play Tose Naina by Arijit Singh`.
+## Update and install
 
-Jarvis currently listens for wake words only while waiting for a new request. Wake listening pauses during command capture, transcription, browser actions and spoken replies. `[BUSY]` identifies those periods; wait for the next `[WAKE LISTENING]` before waking it again. This build does not support interrupting a running task by voice.
+```powershell
+git pull --ff-only origin v5-browser-control
+.\.venv\Scripts\python.exe -m pip install -r requirements-v5.txt
+```
 
-Command capture now waits for two seconds of silence before ending a phrase (up to a 20-second phrase limit). This accommodates pauses within a longer request at the cost of about one extra second after you finish speaking. To change the silence allowance without editing code, set `$env:JARVIS_COMMAND_PAUSE = "2.5"` before launching; supported values are 0.5–5 seconds.
+The only new voice dependency is `webrtcvad-wheels`, used to detect speech in microphone frames. Selenium remains available for isolated Chrome, Edge and Firefox sessions.
 
-For a failed-command recording, set `$env:JARVIS_DEBUG_AUDIO = "1"` before launching. Each captured command overwrites `.jarvis-debug/last_command.wav`; copy a failed recording before making another request. Remove the variable or set it to `"0"` to stop saving recordings. Longer capture does not guarantee correct Whisper transcription, especially for song titles and names.
+## Use your current signed-in Chrome profile
 
-Chrome is the default. Before starting Jarvis, PowerShell users can choose Edge with `$env:JARVIS_BROWSER = "edge"` or Firefox with `$env:JARVIS_BROWSER = "firefox"`; choose Chrome with `$env:JARVIS_BROWSER = "chrome"`. Install the selected browser first. Selenium Manager may need internet to obtain a matching driver.
+Selenium cannot attach to an arbitrary normal Chrome window. This build provides a local Chrome extension and native messaging bridge, using Chrome's supported extension APIs. It does not copy profiles, read cookies, export passwords, or enable a debugging port.
 
-Jarvis controls a separate automated browser session, not your existing signed-in browser. Website consent, sign-in, ads, changing page layouts, and autoplay may prevent playback. Jarvis reports when it cannot verify playback. It selects the first search result, which may not be the exact requested track, and playback verification may detect an ad. Back/forward/refresh report that the command was sent, not that a page change was verified. Closing Jarvis closes its controlled browser.
+1. Open **your usual Chrome profile**, where you are signed into YouTube.
+2. Go to `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the `chrome_extension` directory inside your existing `Jarvis_V1` folder.
+3. Copy the 32-letter **ID** shown for **Jarvis Browser**.
+4. In your existing project terminal, register the bridge using that ID:
 
+```powershell
+.\.venv\Scripts\python.exe scripts/install_chrome_bridge.py YOUR_EXTENSION_ID
+```
+
+5. Open the Jarvis Browser extension's popup in Chrome and click **Connect**. Its badge should show **ON**. If it says Connecting, wait a moment and reopen the popup.
+6. Check the connection before loading the voice models:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/check_chrome_bridge.py
+```
+
+The installer registers the native host only for your current Windows account under `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.jarvis.browser`. Its launcher and local IPC key are stored under `%LOCALAPPDATA%\JarvisAI`; the original project and `.venv` stay in place. The connection uses authenticated local named-pipe messages, not a web server or arbitrary script executor.
+
+Install/connect in one Chrome profile at a time. The profile you choose determines the YouTube account. If another profile has the extension connected, disconnect it before connecting the desired profile. Chrome must remain open for personal-session control.
+
+The extension requests `tabs` (to identify and switch tabs), `scripting` plus host access to YouTube, Google and Instagram (for approved page/player operations), `storage` (the connection preference), and `nativeMessaging` (local communication with Jarvis). You can disconnect in its popup or remove the extension in Chrome at any time.
+
+After successful registration, Jarvis selects **personal** mode automatically. It reuses existing service tabs when available. Exiting Jarvis leaves your personal Chrome session open. The `close browser` command closes only tabs created by this Jarvis extension; `close tab` closes the active tab you explicitly selected.
+
+For the original isolated Selenium mode instead:
+
+```powershell
+$env:JARVIS_BROWSER_MODE = "selenium"
+$env:JARVIS_BROWSER = "chrome"  # edge and firefox also supported in this mode
+```
+
+To return to your connected Chrome profile:
+
+```powershell
+$env:JARVIS_BROWSER_MODE = "personal"
+```
+
+Jarvis never silently falls back to another browser when personal mode is disconnected.
+
+## Voice behaviour
+
+```powershell
+$env:JARVIS_DEBUG_AUDIO = "1"  # optional, for this diagnostic session
+.\.venv\Scripts\python.exe main.py
+```
+
+Wait for **Ready** and **[WAKE LISTENING]**. Say **Hey Jarvis** once. After **Listening... speak now.**, speak the complete command. Wake detection remains at 0.7; per-frame scores are hidden unless `$env:JARVIS_WAKE_DEBUG = "1"` is set.
+
+Command capture now uses 16 kHz, 30 ms speech-detection frames instead of the microphone energy threshold to decide when to finish. It ends after 1.5 seconds without detected speech, with a 5-second wait for speech onset. A command that reaches the 20-second hard limit is rejected instead of executing an incomplete request. Background speech/music can still confuse VAD; Jarvis temporarily pauses its current YouTube video while recording, then restores playback after ordinary requests. An explicit pause, stop or new-playback request overrides restoration.
+
+The existing Whisper `tiny` CUDA model is retained. A silent startup warm-up moves initial inference work before **Ready**; it is not a guarantee of any particular runtime. For a larger recognition model, set `$env:JARVIS_STT_MODEL = "base"` before launch. That may improve recognition but needs a one-time model download and can increase loading/transcription time. English transcription still may mishear Hindi song titles, names and background audio.
+
+To allow a different intra-command pause: `$env:JARVIS_COMMAND_PAUSE = "2.0"` (0.5–5 seconds). Increasing it trades a longer end-of-command wait for more tolerance of thinking pauses.
+
+With debug audio enabled, each captured command overwrites `.jarvis-debug/last_command.wav`. Copy a failed recording before making another request. Disable with `$env:JARVIS_DEBUG_AUDIO = "0"`.
+
+Wake listening is paused during speech capture, transcription, browser work and spoken replies. Voice interruption of an active task is not implemented in this build.
+
+## Supported commands
+
+| Capability | Examples |
+|---|---|
+| Websites | Open YouTube / Google / Instagram / GitHub / Gmail |
+| Web search | Search Google for Python; go to Chrome and search Instagram |
+| YouTube search | Search YouTube for Arijit Singh |
+| Playback | Open YouTube and play Tose Naina by Arijit Singh; play Ilahi on YouTube |
+| Choose a visible result | Play the second one |
+| Player controls | Pause it; resume; stop the video; next video; previous video |
+| Volume | Mute; unmute; volume up; volume down; set volume to 40 percent |
+| Seek | Skip forward 10 seconds; skip back 10 seconds |
+| Navigation | Go back; go forward; refresh page; scroll down; scroll up |
+| Tabs | New tab; close tab; switch to third tab; what page is open |
+| Conversation | Greetings, name, thanks, how are you, time, date, goodbye |
+
+These are the implemented browser/media actions, not unrestricted control of every website or application. Sending messages, posting, purchases, account changes, downloads and Windows application control are not included.
+
+Tab switching/navigation can operate across normal Chrome tabs. Scripted scrolling/page-player operations currently have host access only to YouTube, Google and Instagram; opening GitHub/Gmail does not grant access to their page contents.
+
+YouTube autoplay now requires a title match, plus artist evidence when an artist is specified. Unrelated results are not played. Small spelling differences may match; badly misheard titles may need repeating. Playback is verified from the target watch page and progressing video time; ads are reported separately rather than claimed as the requested song. Website redesigns, consent/sign-in/verification pages, ads and autoplay rules may still require manual interaction.
+
+## Validation
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Development additionally runs JavaScript tests with `node --test tests/js/browser.test.mjs`; Node is not required to use Jarvis or the Chrome extension.
+
+Unit tests and mocked Chrome API tests do not verify your Windows microphone, CUDA runtime, native-host installation or live YouTube page. Those require the live steps above. The Unix IPC integration test is skipped where this development environment forbids opening local listeners.

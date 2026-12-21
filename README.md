@@ -1,31 +1,26 @@
-<<<<<<< HEAD
-# Jarvis-AI-Assistant
-A modular AI-powered voice assistant built in Python.
-=======
-# JARVIS V1 — Voice Foundation
+# Jarvis AI Assistant
 
-This is the first modular build of the Jarvis project.
+A modular, local-first Windows voice assistant. Python 3.13, openWakeWord, Faster-Whisper/CUDA, pyttsx3 and browser tools.
 
-## Current flow
+V1–V4 established voice capture, speech output, wake detection and basic commands. **V5 is in development**: Google/YouTube opening has passed a live voice test; the latest browser and voice changes need validation on the target Windows laptop.
 
-Microphone → Google Speech Recognition → Wake Word → Command Handler → pyttsx3
+The V5 branch includes:
 
-## Files
+- Speech-based command ending, a startup GPU warm-up, capture/transcription timing and optional local debug recordings.
+- Structured browser/media intents: sites, searches, tabs, navigation, scrolling, YouTube playback, numbered results, pause/resume, volume and seeking.
+- A title/artist relevance gate and playback/ad verification rather than selecting any first result.
+- A Chrome extension/native messaging bridge for using the user's existing signed-in Chrome profile.
+- An isolated Selenium backend for Chrome, Edge and Firefox.
+- Hardware-free Python tests and mocked Chrome API tests.
 
-- `main.py` — application controller
-- `core/speech.py` — speech-to-text layer
-- `core/tts.py` — text-to-speech layer
-- `core/wake_word.py` — wake-word detection
-- `config/` — future configuration
-- `tools/` — future browser/computer/music/system tools
+Use the original `Jarvis_V1` folder and `.venv`. Read **[V5_SETUP.md](V5_SETUP.md)** for dependency installation, one-time personal Chrome setup, supported commands and limitations. The extension uses the profile where it is installed and connected; it does not transfer login credentials or copy another profile.
 
-## Dependencies
+After setup, start with:
 
-Uses the packages already present in the project environment:
+```powershell
+.\.venv\Scripts\python.exe main.py
+```
 
-- SpeechRecognition
-- PyAudio
-- pyttsx3
+Or double-click `run_jarvis.bat`, which always uses this project's existing `.venv`.
 
-No new package is required for V1.
->>>>>>> master
+Wake words are accepted while waiting for a new request. Interrupting active tasks, general Windows application control, arbitrary website workflows, messaging and purchases are not implemented in V5.
